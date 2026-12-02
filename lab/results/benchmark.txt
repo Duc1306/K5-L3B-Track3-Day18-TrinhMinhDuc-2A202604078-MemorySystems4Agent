@@ -1,0 +1,16 @@
+Mode: offline (deterministic) · compact threshold=600 tokens, keep=4 messages
+Response quality: quality = 3 × (tỉ lệ chuỗi kỳ vọng xuất hiện) + 1 (nếu response khác rỗng và ≤ 80 token) + 1 (nếu response không phải câu từ chối/không biết); 0 nếu response rỗng; tối đa 5
+
+## Standard (10 conversation, 101 lượt, 14 câu recall)
+
+| Agent | Agent tokens only | Prompt tokens processed | Cross-session recall | Response quality | Memory growth (bytes) | Compactions |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline | 2517 | 11016 | 0.000 | 1.000 | 0 | 0 |
+| Advanced | 2674 | 18972 | 1.000 | 5.000 | 362 | 0 |
+
+## Long-Context Stress (1 conversation, 16 lượt, 3 câu recall)
+
+| Agent | Agent tokens only | Prompt tokens processed | Cross-session recall | Response quality | Memory growth (bytes) | Compactions |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline | 2709 | 22369 | 0.000 | 1.000 | 0 | 0 |
+| Advanced | 2770 | 8458 | 1.000 | 5.000 | 255 | 12 |
