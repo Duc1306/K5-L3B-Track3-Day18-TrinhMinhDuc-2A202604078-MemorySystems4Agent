@@ -5,7 +5,7 @@
 - Họ và tên: Trịnh Minh Đức
 - MSSV: 2A202604078
 - Link repo: https://github.com/Duc1306/K5-L3B-Track3-Day18-TrinhMinhDuc-2A202604078-MemorySystems4Agent
-- Commit code đã chạy: [điền hash commit chứa code + log này]
+- Commit code đã chạy: `77f6904fb63f8ddfe98c809866d38edf90e57b14` (code + log trong `lab/results/`; commit sau đó chỉ điền hash này vào báo cáo)
 - Môi trường: Python 3.12.10, Windows 11, chạy offline (`LAB_FORCE_OFFLINE` do `test_lab.py` đặt, benchmark dùng `force_offline=True`).
 - Lệnh (từ root repo):
 
