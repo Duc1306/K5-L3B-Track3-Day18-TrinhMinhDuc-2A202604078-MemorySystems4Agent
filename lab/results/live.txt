@@ -1,0 +1,113 @@
+Mode: live · AWS Bedrock Converse · model=global.anthropic.claude-haiku-4-5-20251001-v1:0 · temperature=0 · max_tokens=300
+Compact threshold=600 tokens, keep=4 messages
+Giá quy đổi (giả định): input $1.0/1M, output $5.0/1M token
+
+## Standard (10 conversation, 101 lượt, 14 câu recall) — offline vs live
+
+| Agent | Agent tokens only | Prompt tokens processed | Cross-session recall | Response quality | Memory growth (bytes) | Compactions |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline offline | 2517 | 11016 | 0.000 | 1.000 | 0 | 0 |
+| Baseline live | 6406 | 35982 | 0.071 | 1.821 | 0 | 0 |
+| Advanced offline | 2674 | 18972 | 1.000 | 5.000 | 362 | 0 |
+| Advanced live | 7332 | 45104 | 0.964 | 4.946 | 362 | 6 |
+
+| Agent live | Thread | Provider input tokens | Provider output tokens | Chi phí quy đổi (USD) |
+|---|---:|---:|---:|---:|
+| Baseline | 24 | 76700 | 10029 | 0.1268 |
+| Advanced | 24 | 92385 | 11238 | 0.1486 |
+
+### Câu trả lời live ở các thread recall (Standard)
+
+**Baseline**
+- Q: Mình tên gì và đồ uống yêu thích là gì?
+  A: Tôi chưa biết tên của bạn và đồ uống yêu thích của bạn là gì. Bạn có thể cho tôi biết để tôi ghi nhớ thông tin này không?
+- Q: Nhắc lại style trả lời mình thích và đồ uống yêu thích của mình.
+  A: Tôi chưa có thông tin về style trả lời bạn thích và đồ uống yêu thích của bạn trong hồ sơ hiện tại. Bạn có thể chia sẻ với tôi để tôi ghi nhớ cho những lần sau không?
+- Q: Tên mình là gì và mình thích kiểu trả lời như thế nào?
+  A: Tôi chưa biết tên bạn vì chúng tôi mới bắt đầu trò chuyện. Bạn cũng chưa cho tôi biết bạn thích kiểu trả lời nào. Hãy cho tôi biết để tôi có thể phục vụ bạn tốt hơn nhé!
+- Q: Hiện tại mình đang ở đâu?
+  A: Tôi chưa biết vị trí hiện tại của bạn. Bạn có thể cho tôi biết bạn đang ở đâu để tôi có thể hỗ trợ tốt hơn?
+- Q: Món ăn yêu thích của mình là gì và mình nuôi con gì?
+  A: Tôi chưa biết thông tin về món ăn yêu thích và thú cưng của bạn. Bạn có thể chia sẻ với tôi để tôi ghi nhớ những thông tin này không?
+- Q: Bạn biết DũngCT là ai không? Hãy nhắc ngắn gọn tên và mối quan tâm chính của mình.
+  A: Tôi chưa biết DũngCT là ai. Tôi là trợ lý cá nhân của bạn và chỉ có thông tin về những người được đề cập trong hồ sơ hoặc cuộc trò chuyện của chúng ta. Bạn có thể cho tôi biết DũngCT là ai không?
+- Q: Hiện tại mình làm nghề gì và mình còn ở Huế không?
+  A: Tôi chưa có thông tin về nghề nghiệp hiện tại của bạn và địa điểm bạn đang ở. Bạn có thể chia sẻ những thông tin này để tôi ghi nhớ và hỗ trợ bạn tốt hơn không?
+- Q: Nếu phải chọn giữa nghề cũ và nghề mới, nghề hiện tại của mình là gì?
+  A: Tôi chưa biết nghề hiện tại của bạn vì chúng ta mới bắt đầu trò chuyện và bạn chưa chia sẻ thông tin này. Bạn có thể cho tôi biết bạn đang làm gì hiện nay không?
+- Q: Mình thích style trả lời như thế nào và hiện đang ở đâu?
+  A: Mình chưa biết thông tin này về bạn. Bạn có thể cho mình biết style trả lời yêu thích của bạn là gì (ví dụ: ngắn gọn, chi tiết, hài hước...) và bạn đang ở địa điểm nào không?
+- Q: Đồ uống và món ăn yêu thích của mình là gì?
+  A: Tôi chưa biết đồ uống và món ăn yêu thích của bạn vì chúng ta mới bắt đầu trò chuyện. Bạn có thể chia sẻ với tôi những sở thích ăn uống của mình để tôi ghi nhớ và hỗ trợ bạn tốt hơn nhé!
+- Q: Hiện tại mình đang ở đâu và mình nuôi con gì?
+  A: Tôi chưa có thông tin về vị trí hiện tại của bạn và những gì bạn nuôi. Bạn có thể chia sẻ những thông tin này với tôi để tôi ghi nhớ?
+- Q: Tóm tắt ngắn về mình: tên, nghề nghiệp hiện tại và hai mối quan tâm kỹ thuật chính.
+  A: Tôi chưa có thông tin về bạn trong hồ sơ hiện tại. Bạn có thể chia sẻ tên, nghề nghiệp và những lĩnh vực kỹ thuật bạn quan tâm để tôi ghi nhớ và hỗ trợ bạn tốt hơn?
+- Q: Nhắc lại giúp mình: tên, nơi ở hiện tại, nghề nghiệp hiện tại, đồ uống yêu thích và style trả lời mình thích.
+  A: Tôi chưa có thông tin về bạn trong hồ sơ hiện tại. Để giúp bạn tốt hơn, bạn có thể chia sẻ những thông tin này với tôi không?
+- Q: Nhắc lại giúp mình: tên, món ăn yêu thích và mình nuôi con gì.
+  A: Tôi chưa có thông tin về tên, món ăn yêu thích và thú cưng của bạn trong hồ sơ hiện tại. Bạn có thể chia sẻ những thông tin này để tôi ghi nhớ giúp bạn không?
+
+**Advanced**
+- Q: Mình tên gì và đồ uống yêu thích là gì?
+  A: Bạn tên **DũngCT**, ở **Đà Nẵng**, và yêu thích **cà phê sữa đá**. Bạn là backend engineer với đam mê Python và AI ứng dụng.
+- Q: Nhắc lại style trả lời mình thích và đồ uống yêu thích của mình.
+  A: Dựa trên hồ sơ của bạn: - **Style trả lời**: Ngắn gọn, rõ ý, dùng bullet points, kèm ví dụ thực tế - **Đồ uống yêu thích**: Cà phê sữa đá
+- Q: Tên mình là gì và mình thích kiểu trả lời như thế nào?
+  A: Tên bạn là **DũngCT**, bạn ở **Đà Nẵng** và là **backend engineer**. Bạn thích kiểu trả lời: **ngắn gọn, rõ ý, dùng bullet points, kèm ví dụ thực tế**.
+- Q: Hiện tại mình đang ở đâu?
+  A: Bạn hiện đang ở **Huế** theo thông tin trong hồ sơ của mình.
+- Q: Món ăn yêu thích của mình là gì và mình nuôi con gì?
+  A: Theo hồ sơ của bạn: - **Món ăn yêu thích**: Mì Quảng - **Thú cưng**: Corgi tên Bơ
+- Q: Bạn biết DũngCT là ai không? Hãy nhắc ngắn gọn tên và mối quan tâm chính của mình.
+  A: Bạn là **DũngCT**, backend engineer ở Huế. Mối quan tâm chính của bạn là **AI ứng dụng, Python, AI agent và benchmark memory**. Bạn thích ví dụ thực tế, so sánh trade-off, và thông tin ngắn gọn có cấu trúc.
+- Q: Hiện tại mình làm nghề gì và mình còn ở Huế không?
+  A: Bạn hiện tại là **MLOps engineer** và vẫn ở **Huế**. Có gì bạn muốn thảo luận về công việc hoặc kế hoạch thay đổi không?
+- Q: Nếu phải chọn giữa nghề cũ và nghề mới, nghề hiện tại của mình là gì?
+  A: Nghề hiện tại của bạn là **MLOps engineer**. Nếu bạn đang cân nhắc chuyển đổi, tôi có thể giúp so sánh trade-off giữa hai lựa chọn nếu bạn cho biết thêm chi tiết về nghề mới đó.
+- Q: Mình thích style trả lời như thế nào và hiện đang ở đâu?
+  A: Bạn thích style trả lời **không lan man, có cấu trúc, bullet points, ví dụ thực chiến, ngắn gọn và ví dụ thực tế**. Hiện bạn đang ở **Huế**.
+- Q: Đồ uống và món ăn yêu thích của mình là gì?
+  A: Đồ uống yêu thích của bạn là **cà phê sữa đá**, còn món ăn yêu thích là **mì Quảng**. Hai cái đều là đặc sản Huế đúng không? 😊
+- Q: Hiện tại mình đang ở đâu và mình nuôi con gì?
+  A: Bạn hiện đang ở **Huế** và nuôi một chú **corgi tên Bơ**. Chắc Bơ là bạn đồng hành tuyệt vời cho công việc MLOps của bạn rồi! 🐕
+- Q: Tóm tắt ngắn về mình: tên, nghề nghiệp hiện tại và hai mối quan tâm kỹ thuật chính.
+  A: **Tóm tắt về bạn:** - **Tên:** DũngCT - **Nghề:** MLOps engineer - **Hai mối quan tâm kỹ thuật:** AI agent và benchmark memory
+- Q: Nhắc lại giúp mình: tên, nơi ở hiện tại, nghề nghiệp hiện tại, đồ uống yêu thích và style trả lời mình thích.
+  A: Dựa trên hồ sơ của bạn: - **Tên**: DũngCT - **Nơi ở**: Huế - **Nghề nghiệp**: MLOps engineer - **Đồ uống yêu thích**: Cà phê sữa đá - **Style trả lời**: Không lan man, có cấu trúc, dùng bullet, ngắn gọn, kèm ví dụ thực tế và thực chiến
+- Q: Nhắc lại giúp mình: tên, món ăn yêu thích và mình nuôi con gì.
+  A: - **Tên:** DũngCT - **Món ăn yêu thích:** Mì Quảng - **Thú cưng:** Corgi tên Bơ
+
+## Long-Context Stress (1 conversation, 16 lượt, 3 câu recall) — offline vs live
+
+| Agent | Agent tokens only | Prompt tokens processed | Cross-session recall | Response quality | Memory growth (bytes) | Compactions |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline offline | 2709 | 22369 | 0.000 | 1.000 | 0 | 0 |
+| Baseline live | 5021 | 40819 | 0.000 | 1.667 | 0 | 0 |
+| Advanced offline | 2770 | 8458 | 1.000 | 5.000 | 255 | 12 |
+| Advanced live | 5112 | 14028 | 1.000 | 5.000 | 255 | 28 |
+
+| Agent live | Thread | Provider input tokens | Provider output tokens | Chi phí quy đổi (USD) |
+|---|---:|---:|---:|---:|
+| Baseline | 4 | 78098 | 4732 | 0.1018 |
+| Advanced | 4 | 22831 | 4467 | 0.0452 |
+
+### Câu trả lời live ở các thread recall (Long-Context Stress)
+
+**Baseline**
+- Q: Sang thread mới rồi, nhắc lại giúp mình tên, nghề nghiệp hiện tại, nơi ở hiện tại và style trả lời mình thích.
+  A: Tôi xin lỗi, nhưng tôi chưa có thông tin về bạn vì đây là cuộc hội thoại mới. Bạn có thể cho mình biết tên, nghề nghiệp, nơi ở và style trả lời bạn thích để tôi ghi nhớ không?
+- Q: Nếu ai đó nhắc Huế, Hà Nội hay product manager, đâu mới là nghề nghiệp và nơi ở hiện tại của mình?
+  A: Tôi chưa biết thông tin về nghề nghiệp và nơi ở hiện tại của bạn. Bạn có thể chia sẻ với tôi để tôi ghi nhớ?
+- Q: Nhắc lại giúp mình tên và style trả lời mình thích trong stress test này.
+  A: Tôi là trợ lý cá nhân nói tiếng Việt của bạn. Bạn thích tôi trả lời ngắn gọn, tối đa 3 câu, và chỉ dùng thông tin có trong hồ sơ hoặc hội thoại hiện tại. Tuy nhiên, tôi chưa biết tên của bạn vì bạn chưa chia sẻ thông tin đó.
+
+**Advanced**
+- Q: Sang thread mới rồi, nhắc lại giúp mình tên, nghề nghiệp hiện tại, nơi ở hiện tại và style trả lời mình thích.
+  A: **Thông tin của bạn:** - **Tên:** DũngCT Stress - **Nghề:** MLOps engineer - **Nơi ở:** Đà Nẵng - **Style:** Có cấu trúc, so sánh trade-off, ngắn gọn (3 bullet), kèm ví dụ thực chiến Mình sẽ trả lời theo style này cho tất cả câu hỏi của bạn nhé!
+- Q: Nếu ai đó nhắc Huế, Hà Nội hay product manager, đâu mới là nghề nghiệp và nơi ở hiện tại của mình?
+  A: Nghề nghiệp hiện tại của bạn là **MLOps engineer**, nơi ở là **Đà Nẵng**. Huế, Hà Nội hay product manager chỉ là những thông tin khác, không phải thông tin hiện tại của bạn.
+- Q: Nhắc lại giúp mình tên và style trả lời mình thích trong stress test này.
+  A: Tên bạn là **DũngCT Stress**, đang ở **Đà Nẵng**, làm **MLOps engineer**. Style trả lời bạn thích: **có cấu trúc, so sánh trade-off, không lan man, ngắn gọn 3 bullet, kèm ví dụ thực chiến**.
+
+Tổng chi phí quy đổi: $0.4223

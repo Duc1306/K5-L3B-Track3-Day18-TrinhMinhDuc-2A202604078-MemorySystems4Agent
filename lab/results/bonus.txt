@@ -1,0 +1,17 @@
+Mode: offline (deterministic) · kịch bản bonus tự viết, ngoài dataset
+
+## B1 — Confidence threshold (cùng kịch bản, chỉ đổi ngưỡng)
+
+| Ngưỡng | Recall fact đúng | Câu trả lời chứa fact phỏng đoán/cũ | Số fact trong User.md |
+|---:|---:|---:|---:|
+| 0.00 | 0.750 | 2/4 | 9 |
+| 0.70 | 1.000 | 0/4 | 8 |
+| 0.85 | 0.750 | 0/4 | 6 |
+
+## B2 — Memory decay (sự kiện ngày 0–50, hỏi ngày 60)
+
+| Chính sách | Recall | Câu trả lời chứa sở thích cũ | Fact bị quên trong quá trình | User.md (bytes) | Metadata (bytes) | Prompt tokens khi hỏi |
+|---|---:|---:|---|---:|---:|---:|
+| Không decay | 1.000 | 1/4 | — | 204 | 0 | 228 |
+| Decay mặc định (bảo vệ tên) | 0.625 | 0/4 | favorite_drink=trà sen, interests=Java, interests=PHP, location=Vinh, profession=backend developer | 149 | 613 | 172 |
+| Decay bảo vệ tên/nơi ở/nghề | 0.750 | 0/4 | favorite_drink=trà sen, interests=Java, interests=PHP | 166 | 689 | 192 |

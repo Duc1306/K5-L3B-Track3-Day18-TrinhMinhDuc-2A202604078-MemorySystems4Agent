@@ -32,6 +32,57 @@ _RECALL_REQUEST = re.compile(r"\b(nhắc lại|nhắc ngắn|nhớ lại|tóm t�
 
 ACK_RESPONSE = "Mình đã ghi nhận."
 
+# ---------------------------------------------------------------------------
+# Bonus B3: live mode qua AWS Bedrock (Converse API)
+# `config.py`/`model_provider.py` (khoá) không có provider Bedrock, nên client nằm ở đây và chỉ bật khi
+# truyền `live_model` vào agent. Credential lấy từ biến môi trường AWS_* (đọc từ `.env`), không bao giờ log.
+# ---------------------------------------------------------------------------
+
+DEFAULT_BEDROCK_MODEL = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
+LIVE_SYSTEM_PROMPT = (
+    "Bạn là trợ lý cá nhân nói tiếng Việt. Trả lời ngắn gọn, tối đa 3 câu. "
+    "Khi người dùng hỏi về thông tin của chính họ, chỉ dùng thông tin hiện tại có trong hồ sơ hoặc hội thoại; "
+    "nếu thông tin đã được đính chính thì chỉ nêu giá trị mới. Nếu không có thông tin thì nói là bạn chưa biết, không đoán."
+)
+
+
+class BedrockChatModel:
+    """Client tối giản cho Bedrock Converse; trả (text, input_tokens, output_tokens) do provider báo về."""
+
+    def __init__(self, model_id: str = DEFAULT_BEDROCK_MODEL, region: str | None = None, max_tokens: int = 300) -> None:
+        import boto3  # lazy: phần offline không cần SDK
+        from botocore.config import Config
+
+        self.model_id = model_id
+        self.max_tokens = max_tokens
+        retry = Config(retries={"max_attempts": 8, "mode": "adaptive"}, read_timeout=60)
+        self.client = boto3.client("bedrock-runtime", region_name=region, config=retry)
+
+    @staticmethod
+    def _converse_messages(messages: list[dict[str, str]]) -> list[dict[str, Any]]:
+        """Converse yêu cầu bắt đầu bằng user và xen kẽ vai trò: bỏ assistant đầu, gộp message liền vai."""
+
+        result: list[dict[str, Any]] = []
+        for message in messages:
+            if not result and message["role"] != "user":
+                continue
+            if result and result[-1]["role"] == message["role"]:
+                result[-1]["content"][0]["text"] += "\n\n" + message["content"]
+            else:
+                result.append({"role": message["role"], "content": [{"text": message["content"]}]})
+        return result
+
+    def chat(self, system: str, messages: list[dict[str, str]]) -> tuple[str, int, int]:
+        response = self.client.converse(
+            modelId=self.model_id,
+            system=[{"text": system}],
+            messages=self._converse_messages(messages),
+            inferenceConfig={"maxTokens": self.max_tokens, "temperature": 0},
+        )
+        text = "".join(block.get("text", "") for block in response["output"]["message"]["content"]).strip()
+        usage = response.get("usage", {})
+        return text, int(usage.get("inputTokens", 0)), int(usage.get("outputTokens", 0))
+
 
 def is_recall_request(message: str) -> bool:
     return any(is_question(s) or _RECALL_REQUEST.search(s) for s in split_sentences(message))
@@ -76,10 +127,15 @@ class SessionState:
 class BaselineAgent:
     """Agent A: chỉ nhớ trong một thread (lịch sử đầy đủ trên RAM), không có `User.md`."""
 
-    def __init__(self, config: LabConfig | None = None, force_offline: bool = False) -> None:
+    def __init__(
+        self, config: LabConfig | None = None, force_offline: bool = False, *, live_model: BedrockChatModel | None = None
+    ) -> None:
         self.config = config or load_config()
         self.force_offline = force_offline
         self.sessions: dict[str, SessionState] = {}
+        # Bonus B3: chỉ chạy live khi được truyền model và không bị ép offline (test/benchmark core luôn offline).
+        self.live_model = None if force_offline else live_model
+        self.provider_tokens: dict[str, list[int]] = {}
 
         # (Tuỳ chọn, bonus) bật live mode khi config cho phép, ví dụ:
         # if not force_offline and self.config.live_mode:
@@ -87,8 +143,29 @@ class BaselineAgent:
         self.langchain_agent = None
 
     def reply(self, user_id: str, thread_id: str, message: str) -> dict[str, Any]:
-        # Live mode là bonus chưa làm; phần bắt buộc luôn đi đường offline xác định.
+        if self.live_model is not None:
+            return self._reply_live(thread_id, message)
         return self._reply_offline(thread_id, message)
+
+    def provider_token_usage(self, thread_id: str) -> tuple[int, int]:
+        """(input, output) token do provider báo về cho thread; (0, 0) ở offline."""
+
+        used = self.provider_tokens.get(thread_id, [0, 0])
+        return used[0], used[1]
+
+    def _reply_live(self, thread_id: str, message: str) -> dict[str, Any]:
+        session = self.sessions.setdefault(thread_id, SessionState())
+        session.messages.append({"role": "user", "content": message})
+        prompt_tokens = estimate_tokens(LIVE_SYSTEM_PROMPT) + sum(estimate_tokens(m["content"]) for m in session.messages)
+        response, input_tokens, output_tokens = self.live_model.chat(LIVE_SYSTEM_PROMPT, session.messages)
+        session.messages.append({"role": "assistant", "content": response})
+        session.prompt_tokens_processed += prompt_tokens
+        session.token_usage += estimate_tokens(message) + estimate_tokens(response)
+        used = self.provider_tokens.setdefault(thread_id, [0, 0])
+        used[0] += input_tokens
+        used[1] += output_tokens
+        return {"response": response, "prompt_tokens": prompt_tokens, "mode": "live",
+                "provider_input_tokens": input_tokens, "provider_output_tokens": output_tokens}
 
     def token_usage(self, thread_id: str) -> int:
         session = self.sessions.get(thread_id)

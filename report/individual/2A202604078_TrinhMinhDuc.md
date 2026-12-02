@@ -100,7 +100,7 @@ Nguồn: [`lab/results/benchmark.txt`](../../lab/results/benchmark.txt) (offline
 - Token là ước lượng `len/4`, không phải số token tokenizer hay hoá đơn API.
 - Trên Windows, ID chỉ khác hoa/thường (`An`, `an`) trỏ cùng thư mục.
 
-**Bốn test cá nhân** ([`lab/tests/student/test_agents.py`](../../lab/tests/student/test_agents.py); log [`pytest-student.txt`](../../lab/results/pytest-student.txt): 18 passed gồm cả file bổ sung bên dưới). Tất cả dùng tên/địa danh/nghề ngoài dataset (Bảo Châu, Cần Thơ → Đà Lạt, data analyst, Quy Nhơn…):
+**Bốn test cá nhân** ([`lab/tests/student/test_agents.py`](../../lab/tests/student/test_agents.py); log [`pytest-student.txt`](../../lab/results/pytest-student.txt): 30 passed, gồm cả file ca ngoài dataset bên dưới và 12 test bonus). Tất cả dùng tên/địa danh/nghề ngoài dataset (Bảo Châu, Cần Thơ → Đà Lạt, data analyst, Quy Nhơn…):
 
 1. `test_user_markdown_read_write_edit`: edit chỉ thay lần đầu, chuỗi không có trả `False` và không đổi file, `file_size` theo byte UTF-8, `upsert_facts` thay dòng fact khi correction mà giữ nội dung tự do, hai user không lẫn, ID `../`, `..\`, `C:/`, `a/b` bị từ chối.
 2. `test_compact_trigger`: thread ngắn không compact; thread dài compact ≥ 2 lần, giữ đúng 2 message cuối, summary vẫn có tên + nơi ở từ message đầu và ngắn hơn phần bị thay; thread khác không bị ảnh hưởng.
@@ -115,11 +115,73 @@ Nguồn: [`lab/results/benchmark.txt`](../../lab/results/benchmark.txt) (offline
 
 Lỗi thứ hai tìm được khi thử 17 câu diễn đạt khác dataset: "Không cần bullet nữa, cứ trả lời dạng đoạn văn." lại *thêm* "bullet" vào style, tức ghi ngược ý người dùng; ngoài ra 4 câu khác không ra fact. Sửa bằng đánh dấu yêu cầu bỏ (`-bullet`) và các mẫu câu ở mục thiết kế. Khi chạy lại trên dataset, hồ sơ stress bất ngờ có "dạng đoạn văn" vì câu "…kéo nguyên si tất cả đoạn văn cũ"; mình siết mẫu thành "dạng/thành/bằng/kiểu đoạn văn". Bằng chứng: hồ sơ cuối của cả hai suite giống trước khi sửa (trừ "không lan man" nhờ nhận thêm "đừng lan man"), recall vẫn 1.0, và các ca trên nằm trong `test_extraction_variants.py`.
 
-Log core: [`pytest-core.txt`](../../lab/results/pytest-core.txt) — 27 passed. `python lab/tools/test_lab.py -q` — 65 passed. `check_frozen.py` — 39/39 OK.
+Log core: [`pytest-core.txt`](../../lab/results/pytest-core.txt) — 27 passed. `python lab/tools/test_lab.py -q` — 77 passed. `check_frozen.py` — 39/39 OK.
 
 ## Bonus và tự đánh giá
 
-Không thực hiện bonus (B1 confidence threshold, B2 memory decay, B3 live mode); `_maybe_build_langchain_agent` giữ nguyên `NotImplementedError`.
+Bonus tách khỏi phần bắt buộc: mặc định agent dùng ngưỡng 0.7 của config (bằng mức trước khi có B1) và tắt decay, nên bảng CP4 không đổi (đã `diff` với log trước khi làm bonus). Đối chứng bonus chạy bằng `python lab/src/benchmark.py --bonus` trên kịch bản tự viết ngoài dataset, log riêng ở [`lab/results/bonus.txt`](../../lab/results/bonus.txt) (chạy hai lần giống hệt); test ở [`lab/tests/student/test_bonus.py`](../../lab/tests/student/test_bonus.py) (12 test: B1/B2 dùng đồng hồ giả lập, B3 dùng model giả, không gọi mạng). B1/B2 chạy hoàn toàn offline; log live B3 đã được kiểm tra không chứa giá trị nào trong `.env`.
+
+### B1 — Confidence threshold
+
+**Cách làm.** `extract_profile_candidates` trả mỗi fact kèm độ tin cậy và lý do (`FactCandidate`): mẫu khẳng định rõ 0.9; suy ra ("tôi là X", đồ uống lấy từ danh sách "thích…", interests) 0.8; địa danh viết hoa không có trong `KNOWN_LOCATIONS` 0.75. Nếu *mệnh đề chứa giá trị* có từ rào đón/kế hoạch (*có lẽ, hình như, sắp, sẽ, dự định, nghĩ là…*) thì nhân 0.5. `AdvancedAgent` chỉ ghi fact có độ tin cậy ≥ `config.confidence_threshold`. Style không bị giảm vì "trả lời ngắn gọn khi có thể" vẫn là yêu cầu rõ.
+
+**Đối chứng** (cùng kịch bản, chỉ đổi ngưỡng):
+
+| Ngưỡng | Recall fact đúng | Câu trả lời chứa fact phỏng đoán/cũ | Số fact trong User.md |
+|---:|---:|---:|---:|
+| 0.00 | 0.750 | 2/4 | 9 |
+| 0.70 | 1.000 | 0/4 | 8 |
+| 0.85 | 0.750 | 0/4 | 6 |
+
+Ngưỡng 0 (tương đương không có B1): "Có lẽ mình sẽ chuyển ra Hà Nội" và "Hình như mình sắp chuyển sang làm product manager" ghi đè Huế/data engineer, và "mèo" (chỉ là dự định) vào hồ sơ. Ngưỡng 0.7: các phỏng đoán bị chặn, correction chắc chắn ("dọn từ Huế vào Sài Gòn") vẫn qua. Ngưỡng 0.85 quá chặt: mất "Tôi là Đăng Khoa" (0.8) và "Pleiku" (0.75) dù đúng. **Rủi ro:** luật rào đón dựa trên từ khoá, nên "sẽ" trong một câu khẳng định thật (vd. "mình sống ở Huế và sẽ ở đây lâu dài") cũng làm giảm độ tin cậy; fact bị chặn không được lưu tạm để chờ xác nhận lần sau.
+
+### B2 — Memory decay có kiểm soát
+
+**Cách làm** (`DecayPolicy`, `FactDecayTracker`). Mỗi fact (và từng mục của field danh sách) có số lần được *khẳng định* và thời điểm lần cuối, lưu trong `memory_meta.json` cạnh `User.md`. Độ bền `strength = min(1, 0.5 + 0.25 × (số lần nhắc − 1)) × 0.5^(số ngày từ lần nhắc cuối / 30)`; dưới 0.25 thì fact bị xoá khỏi `User.md`. Như vậy nhắc 1 lần sống ~30 ngày, 2 lần ~45, ≥ 3 lần ~60. Câu hỏi không làm mới fact (agent không tự xác nhận fact còn đúng); correction bắt đầu lại từ 1 lần nhắc; field trong `protected_fields` không bao giờ bị quên. Thời gian lấy từ `clock` truyền vào agent, nên test và benchmark dùng đồng hồ giả lập, xác định. Decay mặc định tắt.
+
+**Đối chứng** (cùng chuỗi sự kiện ngày 0–50, hỏi ngày 60, mỗi câu một thread mới):
+
+| Chính sách | Recall | Câu trả lời chứa sở thích cũ | Fact bị quên trong quá trình | User.md (bytes) | Metadata (bytes) | Prompt tokens khi hỏi |
+|---|---:|---:|---|---:|---:|---:|
+| Không decay | 1.000 | 1/4 | — | 204 | 0 | 228 |
+| Decay mặc định (bảo vệ tên) | 0.625 | 0/4 | favorite_drink=trà sen, interests=Java, interests=PHP, location=Vinh, profession=backend developer | 149 | 613 | 172 |
+| Decay bảo vệ tên/nơi ở/nghề | 0.750 | 0/4 | favorite_drink=trà sen, interests=Java, interests=PHP | 166 | 689 | 192 |
+
+**Tác động lên recall và nguy cơ quên fact còn đúng.**
+
+- Lợi ích: sở thích cũ (Java, PHP ngày 0) bị quên còn sở thích mới (Rust, ngày 50) được giữ, nên câu trả lời không còn trộn cũ/mới; `User.md` và prompt khi hỏi giảm ~25%.
+- Rủi ro: decay không phân biệt "không nhắc nữa" với "không còn đúng". Ở chính sách mặc định, nơi ở Vinh và đồ uống trà sen vẫn đúng nhưng bị quên vì chỉ nói một lần, recall giảm từ 1.0 xuống 0.625. Nghề backend developer bị quên ở ngày 40 rồi được học lại ngay khi người dùng nhắc, cho thấy fact chỉ quay lại nếu người dùng tự nói lại.
+- Giảm rủi ro: bảo vệ field danh tính (tên/nơi ở/nghề) đưa recall lên 0.75 mà vẫn bỏ được sở thích cũ; phần còn mất là đồ uống chỉ nhắc một lần.
+- Chi phí: metadata (613–689 byte) lớn hơn phần `User.md` tiết kiệm được ở quy mô nhỏ này; decay chỉ có lợi về dung lượng khi hồ sơ tích luỹ nhiều mục hết hạn. Metadata được tính vào memory growth khi bật decay.
+
+### B3 — Live mode (AWS Bedrock)
+
+**Lưu ý phạm vi.** `config.py`/`model_provider.py` (khoá) chỉ hỗ trợ openai, custom, gemini, anthropic, ollama, openrouter; credential mình có là AWS Bedrock, nên live mode dùng một client riêng (`BedrockChatModel` trong `agent_baseline.py`, gọi Converse API bằng `boto3`) chứ không đi qua `ProviderConfig`. Model id lấy từ biến `BEDROCK_MODEL_ID` (mặc định `global.anthropic.claude-haiku-4-5-20251001-v1:0`), region từ `AWS_DEFAULT_REGION`, credential từ `AWS_*` trong `.env` (đã gitignore). Mình ghi rõ điểm này vì rubric B3 yêu cầu "code dùng provider config".
+
+**Cách làm.** Hai agent nhận `live_model` (tham số tuỳ chọn) và chỉ chạy live khi `force_offline=False`; test/benchmark bắt buộc luôn offline nên người chấm không cần key. Cả hai dùng cùng system prompt. Baseline gửi toàn bộ lịch sử thread; Advanced gửi `User.md` + summary trong system prompt và recent messages — đúng các phần đã đo ở cột prompt. Ghi nhớ (`User.md`, compact) vẫn đi qua code CP1, model chỉ sinh câu trả lời. Ngoài token ước lượng, agent ghi token do provider báo (`usage.inputTokens/outputTokens`). Dependency live (`boto3`) cài trong venv riêng, không thêm vào `requirements.txt`. Test không gọi mạng bằng model giả: [`test_bonus.py`](../../lab/tests/student/test_bonus.py) (system prompt có User.md + summary, `force_offline` chặn live, định dạng message Converse).
+
+**Tái hiện:** `python lab/src/benchmark.py --live` (thêm `--stress-only` để chỉ chạy Stress) trong môi trường có `boto3` và AWS credential. Log: [`lab/results/live.txt`](../../lab/results/live.txt) — đã kiểm tra không chứa giá trị nào của `.env`.
+
+**Offline vs live** (cùng giao thức, temperature 0, max 300 token; trích từ `live.txt`):
+
+| Suite | Agent | Recall offline → live | Quality offline → live | Prompt (ước lượng) offline → live | Compactions offline → live | Provider input / output token | Chi phí quy đổi |
+|---|---|---|---|---|---|---:|---:|
+| Standard | Baseline | 0.000 → 0.071 | 1.000 → 1.821 | 11016 → 35982 | 0 → 0 | 76 700 / 10 029 | $0.127 |
+| Standard | Advanced | 1.000 → 0.964 | 5.000 → 4.946 | 18972 → 45104 | 0 → 6 | 92 385 / 11 238 | $0.149 |
+| Stress | Baseline | 0.000 → 0.000 | 1.000 → 1.667 | 22369 → 40819 | 0 → 0 | 78 098 / 4 732 | $0.102 |
+| Stress | Advanced | 1.000 → 1.000 | 5.000 → 5.000 | 8458 → 14028 | 12 → 28 | 22 831 / 4 467 | $0.045 |
+
+Tổng chi phí quy đổi $0.42 (giá giả định $1/$5 cho 1M token input/output; đối chiếu với hoá đơn AWS). Memory growth giữ nguyên (362 / 255 byte) vì ghi nhớ không phụ thuộc model.
+
+**Nhận xét.**
+
+- *Persistent memory vẫn quyết định recall:* Advanced live trả đúng cả correction (MLOps engineer, Đà Nẵng ở Stress, "Huế, Hà Nội hay product manager chỉ là những thông tin khác"). Baseline live nói "chưa biết" ở thread mới.
+- *Recall so khớp chuỗi sai cả hai chiều với văn bản tự do:* Baseline live được 0.071 dù không nhớ gì — "Tôi chưa biết DũngCT là ai" khớp "DũngCT" và chuỗi "AI" (trong "là ai"), "(ví dụ: ngắn gọn, chi tiết…)" khớp "ngắn gọn". Ngược lại Advanced live mất 0.5 ở câu tóm tắt vì model chọn "AI agent và benchmark memory" làm hai mối quan tâm, không nhắc "Python" dù hồ sơ có.
+- *Rủi ro của model thật:* Baseline ở Stress coi chỉ dẫn system prompt ("tối đa 3 câu") là style người dùng thích — một dạng bịa fact. Advanced thêm chi tiết không được hỏi (nơi ở, nghề, "đặc sản Huế đúng không? 😊"); khi hồ sơ còn giá trị cũ thì chi tiết thừa đó có thể sai.
+- *Token thật cao hơn ước lượng ~1.6–2.1 lần* (vd. Baseline Standard 76 700 so với 35 982): tokenizer của Claude tách tiếng Việt có dấu thành nhiều token hơn `len/4`, cộng định dạng message. Ước lượng offline vẫn dùng được để so sánh tương đối giữa hai agent, không dùng được để tính hoá đơn.
+- *Chi phí theo độ dài hội thoại:* ở Standard, Advanced đắt hơn Baseline ~17% (mang User.md mỗi lượt); ở Stress rẻ hơn ~56% (compact). Câu trả lời live dài hơn offline nên compact xảy ra nhiều hơn (Stress 12 → 28, Standard 0 → 6).
+- *Không xác định:* dù temperature 0, câu trả lời live không bảo đảm lặp lại giữa các lần chạy; bảng live chỉ là một lần chạy.
+- *Bảo mật:* credential AWS thường có quyền rộng hơn việc gọi model; nên dùng IAM user chỉ có `bedrock:InvokeModel`. Hội thoại trong dataset là dữ liệu mẫu, không có dữ liệu cá nhân thật được gửi đi.
 
 Tự đánh giá (tham khảo, TA chấm cuối cùng):
 
@@ -135,13 +197,20 @@ Tự đánh giá (tham khảo, TA chấm cuối cùng):
 | C8 | 10 | 10 | |
 | C9 | 5 | 5 | 4 test cốt lõi + 14 ca ngoài dataset, đã kiểm bằng mutation |
 | C10 | 10 | 9 | |
-| **Tổng** | **100** | **97** | Bonus: 0/10 |
+| **Tổng** | **100** | **97** | |
+
+| Bonus | Tối đa | Tự chấm | Ghi chú |
+|---|---:|---:|---|
+| B1 | 3 | 3 | case tin cậy thấp/cao, so ba ngưỡng trước/sau, có test |
+| B2 | 3 | 3 | test thời gian/tần suất bằng đồng hồ giả lập, giải thích tác động recall và nguy cơ quên fact đúng |
+| B3 | 4 | 3 | chạy live thật, so offline/live, chi phí/rủi ro, log sạch secret; trừ 1 vì Bedrock nằm ngoài provider config |
+| **Tổng bonus** | **10** | **9** | |
 
 ## AI, tài liệu tham khảo và khó khăn
 
 - **Công cụ AI:** Claude Code (model Claude Opus 5.5), chạy trong VS Code trên repo này.
-- **Phần AI làm:** đọc đề và hợp đồng; viết toàn bộ code trong `memory_store.py`, `agent_baseline.py`, `agent_advanced.py`, `benchmark.py`; viết `test_agents.py` và `test_extraction_variants.py`; chạy autograder, test cá nhân, benchmark, mutation test và lưu log trong `lab/results/`; viết bản nháp báo cáo này và thực hiện commit theo yêu cầu của mình.
-- **Phần mình làm:** giao việc theo từng checkpoint (CP1 → CP5) và quyết định thứ tự; yêu cầu AI kiểm tra lại CP1 trước khi sang CP2; sau khi có bản 96/100, hỏi tiếp còn cải thiện được gì và chọn làm hai hướng (trích fact với cách diễn đạt khác dataset, summary giữ từ khoá/số liệu) thay vì làm bonus; sửa họ tên trong báo cáo; yêu cầu điền commit và khai báo AI.
+- **Phần AI làm:** đọc đề và hợp đồng; viết toàn bộ code trong `memory_store.py`, `agent_baseline.py`, `agent_advanced.py`, `benchmark.py`; viết `test_agents.py`, `test_extraction_variants.py` và `test_bonus.py`; làm bonus B1/B2 (độ tin cậy fact, memory decay, phần đối chứng `--bonus`) và B3 (client Bedrock, `--live`, chạy benchmark live); chạy autograder, test cá nhân, benchmark, mutation test và lưu log trong `lab/results/`; viết bản nháp báo cáo này và thực hiện commit theo yêu cầu của mình.
+- **Phần mình làm:** giao việc theo từng checkpoint (CP1 → CP5) và quyết định thứ tự; yêu cầu AI kiểm tra lại CP1 trước khi sang CP2; sau khi có bản 96/100, hỏi tiếp còn cải thiện được gì và chọn làm hai hướng (trích fact với cách diễn đạt khác dataset, summary giữ từ khoá/số liệu) thay vì làm bonus ngay; sửa họ tên trong báo cáo; yêu cầu điền commit và khai báo AI; sau đó yêu cầu làm thêm phần bonus; cung cấp AWS credential trong `.env` (AI không đọc giá trị), hỏi chi phí dự tính rồi quyết định chạy live bằng Bedrock dù đã được báo đường này nằm ngoài provider config.
 - Mình chịu trách nhiệm giải thích code nộp; các quyết định thiết kế chính được ghi ở mục "Thiết kế CP1–CP3" và lỗi đã sửa ở mục CP5.
 - **Cách kiểm chứng:** autograder, test cá nhân, chạy benchmark hai lần và so sánh byte, dump fact theo từng conversation, mutation test (mục CP5).
 - **Tài liệu:** đề bài trong `docs/` (`contracts.md`, `CHECKPOINTS.md`, `student_guide.md`, `RUBRIC.md`), helper `vi_text.py`.

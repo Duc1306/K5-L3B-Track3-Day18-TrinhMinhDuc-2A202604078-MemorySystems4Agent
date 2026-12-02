@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import re
 from dataclasses import dataclass, field
@@ -179,6 +180,16 @@ class UserProfileStore:
         self.write_text(user_id, "\n".join(lines) + "\n")
         return True
 
+    def remove_fact(self, user_id: str, key: str) -> bool:
+        """Xoá dòng fact `key` khỏi User.md (dùng khi memory decay quên một fact). True nếu file đổi."""
+
+        lines = self.read_text(user_id).splitlines()
+        kept = [line for line in lines if not line.startswith(f"- {key}: ")]
+        if len(kept) == len(lines):
+            return False
+        self.write_text(user_id, "\n".join(kept) + "\n")
+        return True
+
 
 # ---------------------------------------------------------------------------
 # Trích fact ổn định từ lời người dùng
@@ -241,7 +252,7 @@ _LIKE = re.compile(r"(?<!không )(?<!giải )\b(?:thích|quan tâm(?: nhiều)?(
 _DRINK_WORDS = re.compile(r"\b(cà phê|trà|sữa|sinh tố|nước ép|bia|matcha)\b", re.IGNORECASE)
 _TECH_WORDS = {
     "python", "ai", "ml", "mlops", "llm", "rag", "agent", "java", "javascript", "typescript", "go", "rust",
-    "sql", "docker", "kubernetes", "devops", "data", "cloud", "backend", "frontend", "markdown", "memory",
+    "php", "sql", "docker", "kubernetes", "devops", "data", "cloud", "backend", "frontend", "markdown", "memory",
     "benchmark", "nlp", "react", "c++", "c#",
 }
 _STYLE_CUE = re.compile(r"\b(trả lời|giải thích|style|trình bày|bullet)\b", re.IGNORECASE)
@@ -287,8 +298,10 @@ def _clause_suffix(sentence: str, end: int) -> str:
     return _CLAUSE_BREAK.split(sentence[end:], maxsplit=1)[0]
 
 
-def _current_value(sentence: str, spans: list[tuple[str, int, int]], cue: re.Pattern[str]) -> str | None:
-    """Chọn giá trị 'hiện tại' cuối cùng: có từ gợi ý ngay trước, không bị phủ định/đánh dấu nhiễu."""
+def _current_value(
+    sentence: str, spans: list[tuple[str, int, int]], cue: re.Pattern[str]
+) -> tuple[str, int] | None:
+    """Chọn giá trị 'hiện tại' cuối cùng (kèm vị trí): có từ gợi ý ngay trước, không bị phủ định/đánh dấu nhiễu."""
 
     chosen = None
     floor = 0
@@ -301,7 +314,7 @@ def _current_value(sentence: str, spans: list[tuple[str, int, int]], cue: re.Pat
             continue
         if not cue.search(window):
             continue
-        chosen = value
+        chosen = (value, start)
     return chosen
 
 
@@ -329,10 +342,10 @@ def _profession_spans(sentence: str) -> list[tuple[str, int, int]]:
     return spans
 
 
-def _interest_items(sentence: str) -> tuple[list[str], str | None]:
+def _interest_items(sentence: str) -> tuple[list[str], str | None, int]:
     match = _LIKE.search(sentence)
     if not match:
-        return [], None
+        return [], None, 0
     tail = re.split(r"\s+(?:vì|để|hơn là|nhưng)\b", match.group(1).rstrip(" .!…"), maxsplit=1)[0]
     interests, drink = [], None
     for raw in re.split(r",|;|\bvà\b", tail):
@@ -343,21 +356,23 @@ def _interest_items(sentence: str) -> tuple[list[str], str | None]:
             drink = drink or item
         elif any(word.casefold() in _TECH_WORDS for word in re.findall(r"[A-Za-z][A-Za-z+#-]*", item)):
             interests.append(item)
-    return interests, drink
+    return interests, drink, match.start()
 
 
-def _extract_name(sentence: str) -> str:
+def _extract_name(sentence: str) -> tuple[str, int, float] | None:
+    """(tên, vị trí, độ tin cậy gốc): "tên là X" chắc chắn hơn "tôi là X"."""
+
     match = _NAME.search(sentence)
     if match and (name := _clean_value(match.group(1), max_words=4)):
-        return name
+        return name, match.start(), CONFIDENCE_EXPLICIT
     match = _NAME_PLAIN.search(sentence)
     if not match:
-        return ""
+        return None
     candidate = match.group(1)
     # Loại địa danh/từ kỹ thuật viết hoa ("Mình là Python dev" không khớp vì có chữ thường theo sau).
     if find_known_locations(candidate) or candidate.casefold() in _TECH_WORDS:
-        return ""
-    return candidate
+        return None
+    return candidate, match.start(), CONFIDENCE_INFERRED
 
 
 def _style_items(sentence: str) -> list[str]:
@@ -376,54 +391,118 @@ def _style_items(sentence: str) -> list[str]:
     return items
 
 
-def extract_profile_updates(message: str) -> dict[str, str]:
-    """Trích fact ổn định từ lời người dùng thành dict field → giá trị (xem `PROFILE_FIELDS`).
+@dataclass(frozen=True)
+class FactCandidate:
+    """Một fact ứng viên kèm độ tin cậy (bonus B1) và lý do để giải thích/kiểm tra."""
 
-    - Bỏ câu hỏi; câu điều kiện ("Nếu ...") không cập nhật danh tính/nơi ở/nghề.
+    key: str
+    value: str
+    confidence: float
+    reason: str
+
+
+# Độ tin cậy gốc theo loại bằng chứng; mệnh đề có từ rào đón/kế hoạch nhân thêm HEDGE_FACTOR.
+CONFIDENCE_EXPLICIT = 0.9  # mẫu khẳng định rõ: "tên là", "sống ở <địa danh đã biết>", "làm <chức danh>"
+CONFIDENCE_INFERRED = 0.8  # suy ra: "tôi là X", đồ uống lấy từ danh sách "thích…", interests
+CONFIDENCE_UNKNOWN_PLACE = 0.75  # tên riêng viết hoa sau "ở" nhưng không có trong KNOWN_LOCATIONS
+HEDGE_FACTOR = 0.5
+DEFAULT_MIN_CONFIDENCE = 0.7  # bằng DEFAULT_CONFIDENCE_THRESHOLD trong config.py
+_HEDGE = re.compile(
+    r"\b(có lẽ|hình như|chắc là|chắc sẽ|không chắc|đang tính|tính chuyển|dự định|đang định|sắp|sẽ|"
+    r"biết đâu|nghĩ là|đoán là|có khi)\b",
+    re.IGNORECASE,
+)
+
+
+def _clause_at(sentence: str, position: int) -> str:
+    before = list(_CLAUSE_BREAK.finditer(sentence, 0, position))
+    start = before[-1].end() if before else 0
+    after = _CLAUSE_BREAK.search(sentence, position)
+    return sentence[start: after.start() if after else len(sentence)]
+
+
+def _candidate(key: str, value: str, base: float, sentence: str, position: int, reason: str) -> FactCandidate:
+    if _HEDGE.search(_clause_at(sentence, position)):
+        return FactCandidate(key, value, round(base * HEDGE_FACTOR, 3), reason + " + rào đón/kế hoạch")
+    return FactCandidate(key, value, base, reason)
+
+
+def extract_profile_candidates(message: str) -> list[FactCandidate]:
+    """Mọi fact ứng viên trong message theo thứ tự xuất hiện, mỗi fact có độ tin cậy 0–1.
+
+    - Bỏ câu hỏi; câu điều kiện ("Nếu ...") không tạo fact danh tính/nơi ở/nghề/sở thích.
     - Nơi ở/nghề: chọn giá trị có từ gợi ý ("ở", "sống", "làm", "là") và không bị đánh dấu là
       cũ ("không còn", "từ X sang", "lúc đầu"), nhiễu ("chỉ là", "đùa", "đi họp").
-    - Style/mối quan tâm trả về danh sách phân tách bằng dấu phẩy; profile store sẽ gộp dần.
+    - Mệnh đề có "có lẽ / hình như / sắp / sẽ / dự định…" là phỏng đoán hoặc kế hoạch: độ tin cậy giảm một nửa.
+    - Style không bị giảm theo rào đón ("trả lời ngắn gọn khi có thể" vẫn là yêu cầu rõ).
     """
 
-    facts: dict[str, str] = {}
-    styles: list[str] = []
-    interests: list[str] = []
+    candidates: list[FactCandidate] = []
     for sentence in split_sentences(message):
         if is_question(sentence):
             continue
-        conditional = bool(_CONDITIONAL_START.match(sentence))
-
-        if not conditional:
-            if name := _extract_name(sentence):
-                facts["name"] = name
+        if not _CONDITIONAL_START.match(sentence):
+            explicit_drink = False
+            if found := _extract_name(sentence):
+                name, position, base = found
+                candidates.append(_candidate("name", name, base, sentence, position, "tên"))
             residence_cue = _RESIDENCE_MOVE_CUE if _MOVE_VERB.search(sentence) else _RESIDENCE_CUE
-            if location := _current_value(sentence, _location_spans(sentence), residence_cue):
-                facts["location"] = location
-            if profession := _current_value(sentence, _profession_spans(sentence), _PROFESSION_CUE):
-                facts["profession"] = profession
+            if found := _current_value(sentence, _location_spans(sentence), residence_cue):
+                place, position = found
+                known = bool(find_known_locations(place))
+                base = CONFIDENCE_EXPLICIT if known else CONFIDENCE_UNKNOWN_PLACE
+                reason = "nơi ở" if known else "nơi ở (địa danh chưa biết)"
+                candidates.append(_candidate("location", place, base, sentence, position, reason))
+            if found := _current_value(sentence, _profession_spans(sentence), _PROFESSION_CUE):
+                job, position = found
+                candidates.append(_candidate("profession", job, CONFIDENCE_EXPLICIT, sentence, position, "nghề"))
             for key, patterns in _FAVORITE.items():
                 for pattern in patterns:
                     match = pattern.search(sentence)
                     if match and (value := _clean_value(match.group(1))):
-                        facts[key] = value
+                        candidates.append(_candidate(key, value, CONFIDENCE_EXPLICIT, sentence, match.start(), key))
+                        explicit_drink = explicit_drink or key == "favorite_drink"
                         break
             pet_match = _PET.search(sentence)
             if pet_match and (pet := _clean_value(pet_match.group(1))):
-                facts["pet"] = pet
-            items, drink = _interest_items(sentence)
-            interests.extend(items)
-            if drink and "favorite_drink" not in facts:
-                facts["favorite_drink"] = drink
+                candidates.append(_candidate("pet", pet, CONFIDENCE_EXPLICIT, sentence, pet_match.start(), "thú cưng"))
+            items, drink, position = _interest_items(sentence)
+            if items:
+                value = LIST_SEPARATOR.join(dict.fromkeys(items))
+                candidates.append(_candidate("interests", value, CONFIDENCE_INFERRED, sentence, position, "mối quan tâm"))
+            if drink and not explicit_drink:
+                candidates.append(
+                    _candidate("favorite_drink", drink, CONFIDENCE_INFERRED, sentence, position, "đồ uống trong danh sách thích")
+                )
 
-        if _STYLE_CUE.search(sentence):
-            styles.extend(_style_items(sentence))
+        if _STYLE_CUE.search(sentence) and (styles := _style_items(sentence)):
+            candidates.append(FactCandidate("response_style", LIST_SEPARATOR.join(styles), CONFIDENCE_EXPLICIT, "style"))
+    return candidates
 
+
+def extract_profile_updates(message: str, min_confidence: float = DEFAULT_MIN_CONFIDENCE) -> dict[str, str]:
+    """Trích fact ổn định từ lời người dùng thành dict field → giá trị (xem `PROFILE_FIELDS`).
+
+    Chỉ giữ fact có độ tin cậy >= `min_confidence` (bonus B1); fact đơn xuất hiện sau ghi đè fact trước,
+    style/mối quan tâm được nối thành danh sách phân tách bằng dấu phẩy để profile store gộp dần.
+    """
+
+    facts: dict[str, str] = {}
+    lists: dict[str, list[str]] = {key: [] for key in LIST_FIELDS}
+    for candidate in extract_profile_candidates(message):
+        if candidate.confidence < min_confidence:
+            continue
+        if candidate.key in lists:
+            lists[candidate.key].extend(_split_list(candidate.value))
+        else:
+            facts[candidate.key] = candidate.value
+    styles = list(dict.fromkeys(lists["response_style"]))
     if styles:
-        kept = [s for s in dict.fromkeys(styles) if s.startswith(REMOVE_PREFIX)]
-        kept += _prune_style([s for s in dict.fromkeys(styles) if not s.startswith(REMOVE_PREFIX)])
+        kept = [x for x in styles if x.startswith(REMOVE_PREFIX)]
+        kept += _prune_style([x for x in styles if not x.startswith(REMOVE_PREFIX)])
         facts["response_style"] = LIST_SEPARATOR.join(kept)
-    if interests:
-        facts["interests"] = LIST_SEPARATOR.join(dict.fromkeys(interests))
+    if lists["interests"]:
+        facts["interests"] = LIST_SEPARATOR.join(dict.fromkeys(lists["interests"]))
     return facts
 
 
@@ -558,3 +637,119 @@ class CompactMemoryManager:
     def compaction_count(self, thread_id: str) -> int:
         thread = self.state.get(thread_id)
         return int(thread["compactions"]) if thread else 0  # type: ignore[call-overload]
+
+
+# ---------------------------------------------------------------------------
+# Bonus B2: memory decay có kiểm soát
+# ---------------------------------------------------------------------------
+
+SECONDS_PER_DAY = 86_400.0
+
+
+@dataclass(frozen=True)
+class DecayPolicy:
+    """Độ bền của một fact = mức theo tần suất nhắc × suy giảm theo thời gian kể từ lần nhắc cuối.
+
+    strength = min(1, 0.5 + 0.25 × (mentions − 1)) × 0.5 ** (ngày_kể_từ_lần_nhắc_cuối / half_life_days)
+
+    Fact có strength < `min_strength` bị xoá khỏi User.md. Với mặc định (half-life 30 ngày, ngưỡng 0.25):
+    nhắc 1 lần sống ~30 ngày, 2 lần ~45 ngày, ≥ 3 lần ~60 ngày. Field trong `protected_fields` không bao giờ
+    bị quên (mặc định chỉ tên).
+    """
+
+    half_life_days: float = 30.0
+    min_strength: float = 0.25
+    protected_fields: frozenset[str] = frozenset({"name"})
+
+    def strength(self, mentions: int, age_days: float) -> float:
+        base = min(1.0, 0.5 + 0.25 * (max(1, mentions) - 1))
+        return base * 0.5 ** (max(0.0, age_days) / self.half_life_days)
+
+
+class FactDecayTracker:
+    """Ghi lần nhắc của từng fact vào `memory_meta.json` cạnh User.md và quên fact đã yếu.
+
+    Chỉ fact do người dùng *khẳng định* mới được làm mới; hỏi lại một fact không tính là nhắc
+    (agent không thể tự xác nhận fact còn đúng). Fact trong User.md chưa từng được theo dõi thì giữ nguyên.
+    """
+
+    META_NAME = "memory_meta.json"
+
+    def __init__(self, store: UserProfileStore, policy: DecayPolicy, clock) -> None:
+        self.store = store
+        self.policy = policy
+        self.clock = clock
+
+    def meta_path(self, user_id: str) -> Path:
+        return self.store.path_for(user_id).with_name(self.META_NAME)
+
+    def _load(self, user_id: str) -> dict[str, dict[str, object]]:
+        path = self.meta_path(user_id)
+        return json.loads(path.read_bytes().decode("utf-8")) if path.exists() else {}
+
+    def _save(self, user_id: str, meta: dict[str, dict[str, object]]) -> None:
+        path = self.meta_path(user_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(json.dumps(meta, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+
+    def meta_size(self, user_id: str) -> int:
+        path = self.meta_path(user_id)
+        return path.stat().st_size if path.exists() else 0
+
+    @staticmethod
+    def _entries(updates: dict[str, str]) -> list[tuple[str, str, str, bool]]:
+        """(khoá meta, field, giá trị, là yêu cầu bỏ) cho từng fact đơn hoặc từng mục của field danh sách."""
+
+        entries = []
+        for key, value in updates.items():
+            if key not in LIST_FIELDS:
+                entries.append((key, key, value, False))
+                continue
+            for item in _split_list(value):
+                removing = item.startswith(REMOVE_PREFIX)
+                target = item[len(REMOVE_PREFIX):].strip() if removing else item
+                entries.append((f"{key}::{target.casefold()}", key, target, removing))
+        return entries
+
+    def observe(self, user_id: str, updates: dict[str, str]) -> None:
+        if not updates:
+            return
+        now = float(self.clock())
+        meta = self._load(user_id)
+        for meta_key, field_name, value, removing in self._entries(updates):
+            if removing:
+                meta.pop(meta_key, None)
+                continue
+            entry = meta.get(meta_key)
+            same = entry is not None and str(entry["value"]).casefold() == value.casefold()
+            # Fact mới hoặc correction bắt đầu lại từ 1 lần nhắc; nhắc lại cùng giá trị thì cộng dồn.
+            mentions = int(entry["mentions"]) + 1 if same else 1  # type: ignore[index]
+            meta[meta_key] = {"field": field_name, "value": value, "mentions": mentions, "last_seen": now}
+        self._save(user_id, meta)
+
+    def apply(self, user_id: str) -> list[str]:
+        """Quên các fact có strength < ngưỡng; trả về danh sách 'field=giá trị' đã quên."""
+
+        meta = self._load(user_id)
+        if not meta:
+            return []
+        now = float(self.clock())
+        facts = self.store.facts(user_id)
+        forgotten = []
+        for meta_key, entry in sorted(meta.items()):
+            field_name, value = str(entry["field"]), str(entry["value"])
+            if field_name in self.policy.protected_fields:
+                continue
+            age_days = (now - float(entry["last_seen"])) / SECONDS_PER_DAY  # type: ignore[arg-type]
+            if self.policy.strength(int(entry["mentions"]), age_days) >= self.policy.min_strength:  # type: ignore[call-overload]
+                continue
+            del meta[meta_key]
+            if field_name in LIST_FIELDS:
+                if any(_same_list_item(x, value) for x in _split_list(facts.get(field_name, ""))):
+                    self.store.upsert_facts(user_id, {field_name: REMOVE_PREFIX + value})
+                    forgotten.append(f"{field_name}={value}")
+            elif facts.get(field_name, "").casefold() == value.casefold():
+                self.store.remove_fact(user_id, field_name)
+                forgotten.append(f"{field_name}={value}")
+        self._save(user_id, meta)
+        return forgotten
